@@ -8,7 +8,7 @@
 
 A small, self-contained application for managing the income and expenses of one
 or more households. It ships as a **single static binary** in a minimal Docker
-container (distroless, non-root).
+container (Debian 13 distroless, non-root).
 
 - **Backend:** Go (CGO-free), SQLite via `modernc.org/sqlite`
 - **Frontend:** server-rendered with [templ](https://templ.guide) + HTMX and
