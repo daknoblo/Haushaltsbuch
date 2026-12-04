@@ -5,7 +5,7 @@
 # means the build is not reproducible and cannot be audited after the fact. The
 # readable tag stays in front of the digest to say what the digest is; Docker
 # resolves the digest and ignores the tag. Dependabot keeps both in step.
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 WORKDIR /src
 RUN apk add --no-cache git ca-certificates
 COPY go.mod go.sum ./
