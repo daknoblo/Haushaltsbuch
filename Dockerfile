@@ -5,7 +5,7 @@
 # means the build is not reproducible and cannot be audited after the fact. The
 # readable tag stays in front of the digest to say what the digest is; Docker
 # resolves the digest and ignores the tag. Dependabot keeps both in step.
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine@sha256:a2012b4a1d1f9f7e9f44e0d39b805a901e856b1dd80b4e6ee4338db547050308 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
 WORKDIR /src
 RUN apk add --no-cache git ca-certificates
 COPY go.mod go.sum ./
@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # with nonroot ownership. The distroless runtime has no shell to create it.
 RUN mkdir -p /out/appdata
 
-FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 WORKDIR /app
 COPY --from=build /out/haushaltsbuch /app/haushaltsbuch
 COPY --from=build --chown=65532:65532 /out/appdata /appdata
