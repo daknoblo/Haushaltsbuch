@@ -120,7 +120,7 @@ func BuildTrendChart(reps []MonthReport, width, height float64) TrendChart {
 		if r.IncomeRecorded {
 			point := ChartPoint{Month: r.Month, Cents: r.BalanceCents, X: center, Y: at(r.BalanceCents)}
 			c.Line = append(c.Line, point)
-			if i == 0 || !reps[i-1].IncomeRecorded {
+			if i == 0 || !reps[i-1].IncomeRecorded { //nolint:gosec // i == 0 short-circuits, so i-1 is never negative
 				c.Segments = append(c.Segments, nil)
 			}
 			last := len(c.Segments) - 1
