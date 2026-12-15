@@ -6,7 +6,7 @@ CMD     := ./cmd/haushaltsbuch
 
 TAILWIND            := ./bin/tailwindcss
 TAILWIND_VERSION    := v3.4.19
-GOLANGCI_VERSION    := v2.13.1
+GOLANGCI_VERSION    := v2.16.0
 GOVULNCHECK_VERSION := v1.1.4
 CSS_INPUT           := internal/web/assets/input.css
 CSS_OUTPUT          := internal/web/assets/static/app.css
