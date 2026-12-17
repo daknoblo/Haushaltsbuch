@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -72,15 +71,18 @@ func (i Identity) Validate() error {
 
 // Azure retains the SDK token cache and a short-lived verified deployment list.
 type Azure struct {
-	identity    Identity
-	credential  azcore.TokenCredential
-	http        *http.Client
-	gate        chan struct{}
-	mu          sync.RWMutex
-	endpoint    string
-	deployments []string
-	unsupported []UnsupportedDeployment
-	refreshed   time.Time
+	identity   Identity
+	credential azcore.TokenCredential
+	http       *http.Client
+	gate       chan struct{}
+	retryDelay time.Duration
+	mu         sync.RWMutex
+	accounts   []account
+	choices    []Choice
+	warnings   []Warning
+	refreshed  time.Time
+	// known keeps each account's last verified state; only used while gate is held.
+	known map[string]account
 }
 
 // Environment reports the configuration captured at startup without disclosing it.
@@ -108,7 +110,7 @@ func NewAzure(i Identity) (*Azure, error) {
 	if err != nil {
 		return nil, ErrConfiguration
 	}
-	return &Azure{identity: i, credential: cred, http: client, gate: make(chan struct{}, 1)}, nil
+	return &Azure{identity: i, credential: cred, http: client, gate: make(chan struct{}, 1), retryDelay: 400 * time.Millisecond}, nil
 }
 
 // Keep client credentials on this tenant's official token and discovery paths.
@@ -150,35 +152,6 @@ func boundedBody(resp *http.Response) ([]byte, error) {
 	return b, nil
 }
 
-func (c *Azure) request(ctx context.Context, method, target, scope string, payload []byte, out any) error {
-	token, err := c.credential.GetToken(ctx, policy.TokenRequestOptions{Scopes: []string{scope}})
-	if err != nil {
-		return ErrUpstream
-	}
-	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(payload))
-	if err != nil {
-		return ErrUpstream
-	}
-	req.Header.Set("Authorization", "Bearer "+token.Token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return ErrUpstream
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := boundedBody(resp)
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ErrUpstream
-	}
-	if err := json.Unmarshal(body, out); err != nil {
-		return ErrUpstream
-	}
-	return nil
-}
-
 func verifiedEndpoint(raw, account, custom string) string {
 	u, err := url.Parse(strings.TrimRight(raw, "/"))
 	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" ||
@@ -199,129 +172,6 @@ func verifiedEndpoint(raw, account, custom string) string {
 	return ""
 }
 
-// Deployments discovers deployments with a known chat model profile without accepting caller-supplied hosts.
-func (c *Azure) Deployments(ctx context.Context) ([]string, error) {
-	select {
-	case c.gate <- struct{}{}:
-		defer func() { <-c.gate }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	c.mu.RLock()
-	if time.Since(c.refreshed) < 5*time.Minute {
-		names := slices.Clone(c.deployments)
-		c.mu.RUnlock()
-		return names, nil
-	}
-	c.mu.RUnlock()
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	// Failed refreshes invalidate trust rather than retaining stale endpoints.
-	c.mu.Lock()
-	c.endpoint, c.deployments, c.unsupported, c.refreshed = "", nil, nil, time.Time{}
-	c.mu.Unlock()
-	const arm = "https://management.azure.com"
-	const scope = arm + "/.default"
-	const api = "?api-version=2024-10-01"
-	var account struct {
-		ID         string `json:"id"`
-		Properties struct {
-			Endpoint  string            `json:"endpoint"`
-			Endpoints map[string]string `json:"endpoints"`
-			Custom    string            `json:"customSubDomainName"`
-		} `json:"properties"`
-	}
-	if err := c.request(ctx, http.MethodGet, arm+c.identity.ResourceID+api, scope, nil, &account); err != nil {
-		return nil, err
-	}
-	if !strings.EqualFold(account.ID, c.identity.ResourceID) {
-		return nil, ErrUpstream
-	}
-	parts := strings.Split(c.identity.ResourceID, "/")
-	name := parts[len(parts)-1]
-	endpoint := ""
-	for _, raw := range []string{account.Properties.Endpoints["Azure OpenAI Legacy API - Latest moniker"], account.Properties.Endpoint} {
-		endpoint = verifiedEndpoint(raw, name, account.Properties.Custom)
-		if endpoint != "" {
-			break
-		}
-	}
-	if endpoint == "" {
-		return nil, ErrUpstream
-	}
-	next := arm + c.identity.ResourceID + "/deployments" + api
-	var names []string
-	var unsupported []UnsupportedDeployment
-	seen := make(map[string]bool)
-	for page := 0; next != ""; page++ {
-		u, err := url.Parse(next)
-		if err != nil || page >= 20 || u.Scheme != "https" || u.Host != "management.azure.com" ||
-			u.User != nil || u.Fragment != "" || u.Opaque != "" ||
-			!strings.EqualFold(u.Path, c.identity.ResourceID+"/deployments") ||
-			strings.Contains(u.EscapedPath(), "%") || u.Query().Get("api-version") != "2024-10-01" {
-			return nil, ErrUpstream
-		}
-		var response struct {
-			Value *[]struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
-				SKU  struct {
-					Name string `json:"name"`
-				} `json:"sku"`
-				Properties struct {
-					State string `json:"provisioningState"`
-					Model struct {
-						Name    string `json:"name"`
-						Version string `json:"version"`
-						Format  string `json:"format"`
-					} `json:"model"`
-					Capabilities map[string]string `json:"capabilities"`
-				} `json:"properties"`
-			} `json:"value"`
-			Next string `json:"nextLink"`
-		}
-		if err := c.request(ctx, http.MethodGet, next, scope, nil, &response); err != nil {
-			return nil, err
-		}
-		if response.Value == nil {
-			return nil, ErrUpstream
-		}
-		for _, d := range *response.Value {
-			if !segment.MatchString(d.Name) || seen[d.Name] || !strings.EqualFold(d.ID, c.identity.ResourceID+"/deployments/"+d.Name) {
-				return nil, ErrUpstream
-			}
-			seen[d.Name] = true
-			if len(seen) > 1000 {
-				return nil, ErrUpstream
-			}
-			deployment := Deployment{
-				Name: d.Name, Model: d.Properties.Model.Name, Version: d.Properties.Model.Version,
-				Format: d.Properties.Model.Format, State: d.Properties.State, SKU: d.SKU.Name,
-				Capabilities: d.Properties.Capabilities,
-			}
-			if reason := deployment.Unsupported(); reason != "" {
-				unsupported = append(unsupported, UnsupportedDeployment{Name: d.Name, Model: deployment.Model, Reason: reason})
-			} else {
-				names = append(names, d.Name)
-			}
-		}
-		next = response.Next
-	}
-	slices.Sort(names)
-	slices.SortFunc(unsupported, func(a, b UnsupportedDeployment) int { return strings.Compare(a.Name, b.Name) })
-	c.mu.Lock()
-	c.endpoint, c.deployments, c.unsupported, c.refreshed = endpoint, names, unsupported, time.Now()
-	c.mu.Unlock()
-	return slices.Clone(names), nil
-}
-
-// Unsupported lists the deployments of the last discovery that were not offered.
-func (c *Azure) Unsupported() []UnsupportedDeployment {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return slices.Clone(c.unsupported)
-}
-
 // Extract returns validated suggestions, rejecting truncated model responses.
 func (c *Azure) Extract(ctx context.Context, deployment, text string) ([]store.BankTransaction, error) {
 	if text == "" || len(text) > MaxTextBytes {
@@ -334,17 +184,14 @@ func (c *Azure) Extract(ctx context.Context, deployment, text string) ([]store.B
 	return ParseResult(content)
 }
 
-func (c *Azure) chat(ctx context.Context, deployment, prompt, text string) (string, error) {
-	names, err := c.Deployments(ctx)
-	if err != nil {
+func (c *Azure) chat(ctx context.Context, selection, prompt, text string) (string, error) {
+	if _, err := c.Deployments(ctx); err != nil {
 		return "", err
 	}
-	if !slices.Contains(names, deployment) {
+	choice, endpoint, ok := c.target(selection)
+	if !ok {
 		return "", ErrDeployment
 	}
-	c.mu.RLock()
-	endpoint := c.endpoint
-	c.mu.RUnlock()
 	if endpoint == "" {
 		return "", ErrUpstream
 	}
@@ -352,7 +199,7 @@ func (c *Azure) chat(ctx context.Context, deployment, prompt, text string) (stri
 		Model     string              `json:"model"`
 		Messages  []map[string]string `json:"messages"`
 		MaxTokens int                 `json:"max_completion_tokens"`
-	}{deployment, []map[string]string{
+	}{choice.Name, []map[string]string{
 		{"role": "system", "content": prompt},
 		{"role": "user", "content": text},
 	}, 24000})
@@ -370,7 +217,7 @@ func (c *Azure) chat(ctx context.Context, deployment, prompt, text string) (stri
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	if err := c.request(ctx, http.MethodPost, endpoint+"/chat/completions",
-		"https://cognitiveservices.azure.com/.default", payload, &response); err != nil {
+		cognitiveScope, payload, &response); err != nil {
 		return "", err
 	}
 	if len(response.Choices) != 1 || response.Choices[0].Finish != "stop" {

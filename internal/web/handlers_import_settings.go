@@ -14,14 +14,15 @@ type ImportAISettingsVM struct {
 	Environment []bankimport.EnvironmentVariable
 	Enabled     bool
 	Deployment  string
-	Deployments []string
+	Deployments []bankimport.Choice
 	Unsupported []bankimport.UnsupportedDeployment
+	Warnings    []string
 	Error       string
 }
 
 // SelectedAvailable keeps a missing deployment visible instead of selecting another.
 func (v ImportAISettingsVM) SelectedAvailable() bool {
-	return slices.Contains(v.Deployments, v.Deployment)
+	return slices.ContainsFunc(v.Deployments, func(c bankimport.Choice) bool { return c.Key() == v.Deployment })
 }
 
 func (s *Server) importAISettings(r *http.Request) (ImportAISettingsVM, error) {
@@ -38,6 +39,14 @@ func (s *Server) importAISettings(r *http.Request) (ImportAISettingsVM, error) {
 			vm.Error = T(r.Context(), "import.aiError")
 		} else {
 			vm.Unsupported = s.bankAI.Unsupported()
+			vm.Warnings = s.discoveryWarnings(r.Context())
+			if choice, ok := s.bankAI.Select(vm.Deployment); ok && vm.Deployment != "" && vm.Deployment != choice.Key() {
+				// A selection saved before account-aware discovery is pinned to its account.
+				if err := s.store.SetAIDeployment(r.Context(), choice.Key()); err != nil {
+					return vm, err
+				}
+				vm.Deployment = choice.Key()
+			}
 		}
 		if err == nil && len(vm.Deployments) == 0 {
 			vm.Error = T(r.Context(), "settings.aiNoDeployments")
@@ -56,20 +65,22 @@ func (s *Server) handleImportAISettings(w http.ResponseWriter, r *http.Request) 
 			s.clientError(w, r, http.StatusServiceUnavailable, "import.disabled")
 			return
 		}
-		names, err := s.bankAI.Deployments(r.Context())
-		if err != nil {
+		if _, err := s.bankAI.Deployments(r.Context()); err != nil {
 			s.bankError(w, r, err)
 			return
 		}
-		if !slices.Contains(names, deployment) {
+		choice, ok := s.bankAI.Select(deployment)
+		if !ok {
+			parsed := bankimport.ParseChoice(deployment)
 			for _, u := range s.bankAI.Unsupported() {
-				if u.Name == deployment {
-					s.logger.Warn("bank import deployment rejected", "deployment", u.Name, "model", u.Model, "reason", string(u.Reason))
+				if u.Name == parsed.Name && (parsed.Account == "" || strings.EqualFold(u.Account, parsed.Account)) {
+					s.logger.Warn("bank import deployment rejected", "account", u.Account, "deployment", u.Name, "model", u.Model, "reason", string(u.Reason))
 				}
 			}
 			s.bankError(w, r, bankimport.ErrDeployment)
 			return
 		}
+		deployment = choice.Key()
 	}
 	if err := s.store.SetAIDeployment(r.Context(), deployment); err != nil {
 		s.bankError(w, r, err)
@@ -129,6 +140,22 @@ func (s *Server) handleBankAccountDefault(w http.ResponseWriter, r *http.Request
 // Keep the bank-account panel in sync without replacing an in-flight member input.
 func memberSettingsChanged(w http.ResponseWriter) {
 	w.Header().Set("HX-Trigger", "hb:changed, hb:members-changed")
+}
+
+func (s *Server) discoveryWarnings(ctx context.Context) []string {
+	var out []string
+	for _, w := range s.bankAI.Warnings() {
+		s.logger.Warn("bank import discovery incomplete", "reason", string(w.Code), "account", w.Account)
+		switch w.Code {
+		case bankimport.WarningGroupDenied:
+			out = append(out, T(ctx, "settings.aiWarn.groupdenied"))
+		case bankimport.WarningAccount:
+			out = append(out, Tf(ctx, "settings.aiWarn.account", w.Account))
+		default:
+			out = append(out, T(ctx, "settings.aiWarn.group"))
+		}
+	}
+	return out
 }
 
 func deploymentReason(ctx context.Context, r bankimport.Reason) string {

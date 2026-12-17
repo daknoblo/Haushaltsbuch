@@ -55,9 +55,10 @@ type Deployment struct {
 
 // UnsupportedDeployment names a discovered deployment that was not offered.
 type UnsupportedDeployment struct {
-	Name   string
-	Model  string
-	Reason Reason
+	Account string
+	Name    string
+	Model   string
+	Reason  Reason
 }
 
 // canonicalModel strips a trailing release date so dated model names map onto

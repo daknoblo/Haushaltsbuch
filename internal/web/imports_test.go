@@ -27,16 +27,28 @@ func (*testBankImporter) Environment() []bankimport.EnvironmentVariable {
 }
 
 func (*testBankImporter) Unsupported() []bankimport.UnsupportedDeployment {
-	return []bankimport.UnsupportedDeployment{{Name: "synthetic-embedding", Model: "text-embedding-3-small", Reason: bankimport.ReasonNotChat}}
+	return []bankimport.UnsupportedDeployment{{Account: "synthetic-account", Name: "synthetic-embedding", Model: "text-embedding-3-small", Reason: bankimport.ReasonNotChat}}
 }
 
-func (i *testBankImporter) Deployments(context.Context) ([]string, error) {
+func (*testBankImporter) Warnings() []bankimport.Warning { return nil }
+
+func (i *testBankImporter) Deployments(context.Context) ([]bankimport.Choice, error) {
 	i.discoveryCalls++
-	return []string{"synthetic-router"}, nil
+	return []bankimport.Choice{{Account: "synthetic-account", Name: "synthetic-router"}}, nil
 }
+
+// Select pins a legacy selection to the only account, as the real client does.
+func (*testBankImporter) Select(selection string) (bankimport.Choice, bool) {
+	choice := bankimport.ParseChoice(selection)
+	if choice.Name != "synthetic-router" || (choice.Account != "" && choice.Account != "synthetic-account") {
+		return bankimport.Choice{}, false
+	}
+	return bankimport.Choice{Account: "synthetic-account", Name: "synthetic-router"}, true
+}
+
 func (i *testBankImporter) Extract(_ context.Context, deployment, content string) ([]store.BankTransaction, error) {
 	i.calls++
-	if deployment != "synthetic-router" || !strings.Contains(content, "Synthetic statement") {
+	if (deployment != "synthetic-router" && deployment != "synthetic-account/synthetic-router") || !strings.Contains(content, "Synthetic statement") {
 		return nil, bankimport.ErrResult
 	}
 	return []store.BankTransaction{{

@@ -19,6 +19,8 @@ services:
       TZ: "Europe/Berlin"
       # Optional Azure identity for reviewed PDF statement imports.
       # Set all four or leave all four unset. Supply credentials externally.
+      # AZURE_RESOURCE_ID anchors the resource group whose OpenAI/AIServices
+      # accounts are searched for chat deployments (needs Reader on the group).
       # AZURE_RESOURCE_ID: "${AZURE_RESOURCE_ID}"
       # AZURE_TENANT_ID: "${AZURE_TENANT_ID}"
       # AZURE_CLIENT_ID: "${AZURE_CLIENT_ID}"

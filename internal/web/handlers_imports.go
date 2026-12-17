@@ -24,8 +24,10 @@ import (
 // BankImporter is the optional, read-only AI suggestion service.
 type BankImporter interface {
 	Environment() []bankimport.EnvironmentVariable
-	Deployments(context.Context) ([]string, error)
+	Deployments(context.Context) ([]bankimport.Choice, error)
 	Unsupported() []bankimport.UnsupportedDeployment
+	Warnings() []bankimport.Warning
+	Select(string) (bankimport.Choice, bool)
 	Extract(context.Context, string, string) ([]store.BankTransaction, error)
 }
 
