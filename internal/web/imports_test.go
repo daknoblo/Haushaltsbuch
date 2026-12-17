@@ -26,6 +26,10 @@ func (*testBankImporter) Environment() []bankimport.EnvironmentVariable {
 	return (bankimport.Identity{ResourceID: "test-resource", TenantID: "test-tenant", ClientID: "test-client", ClientSecret: "test-secret"}).Environment()
 }
 
+func (*testBankImporter) Unsupported() []bankimport.UnsupportedDeployment {
+	return []bankimport.UnsupportedDeployment{{Name: "synthetic-embedding", Model: "text-embedding-3-small", Reason: bankimport.ReasonNotChat}}
+}
+
 func (i *testBankImporter) Deployments(context.Context) ([]string, error) {
 	i.discoveryCalls++
 	return []string{"synthetic-router"}, nil

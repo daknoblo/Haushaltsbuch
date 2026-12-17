@@ -25,6 +25,7 @@ import (
 type BankImporter interface {
 	Environment() []bankimport.EnvironmentVariable
 	Deployments(context.Context) ([]string, error)
+	Unsupported() []bankimport.UnsupportedDeployment
 	Extract(context.Context, string, string) ([]store.BankTransaction, error)
 }
 

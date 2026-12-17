@@ -124,7 +124,7 @@ func TestAzureDiscoveryExtractionAndHostPinning(t *testing.T) {
 			switch r.URL.Host {
 			case "management.azure.com":
 				if strings.HasSuffix(r.URL.Path, "/deployments") {
-					body = fmt.Sprintf(`{"value":[{"id":%q,"name":"router","properties":{"provisioningState":"Succeeded","model":{"name":"model-router","format":"OpenAI"}}}],"nextLink":%q}`, testResource+"/deployments/router", badNext)
+					body = fmt.Sprintf(`{"value":[{"id":%q,"name":"router","properties":{"provisioningState":"Succeeded","model":{"name":"model-router","format":"OpenAI"}}},{"id":%q,"name":"embed","properties":{"provisioningState":"Succeeded","model":{"name":"text-embedding-3-small","format":"OpenAI"}}}],"nextLink":%q}`, testResource+"/deployments/router", testResource+"/deployments/embed", badNext)
 				} else {
 					body = fmt.Sprintf(`{"id":%q,"properties":{"endpoint":"https://synthetic.openai.azure.com/"}}`, testResource)
 				}
@@ -152,6 +152,12 @@ func TestAzureDiscoveryExtractionAndHostPinning(t *testing.T) {
 	}
 	if _, err := c.Extract(t.Context(), "foreign", "test"); !errors.Is(err, ErrDeployment) {
 		t.Fatalf("unlisted model: %v", err)
+	}
+	if u := c.Unsupported(); len(u) != 1 || u[0].Name != "embed" || u[0].Reason != ReasonNotChat {
+		t.Fatalf("unsupported deployments: %+v", u)
+	}
+	if _, err := c.Extract(t.Context(), "embed", "test"); !errors.Is(err, ErrDeployment) {
+		t.Fatalf("embedding deployment accepted: %v", err)
 	}
 	finish = "length"
 	if _, err := c.Extract(t.Context(), "router", "test"); !errors.Is(err, ErrResult) {

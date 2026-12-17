@@ -24,6 +24,8 @@ func (unavailableBankImporter) Environment() []bankimport.EnvironmentVariable {
 	return (bankimport.Identity{}).Environment()
 }
 
+func (unavailableBankImporter) Unsupported() []bankimport.UnsupportedDeployment { return nil }
+
 func (unavailableBankImporter) Deployments(context.Context) ([]string, error) {
 	return nil, bankimport.ErrUpstream
 }
@@ -50,7 +52,8 @@ func TestImportModelSettingsAreGlobalAndValidated(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `hx-post="/settings/import-ai"`) ||
 			!strings.Contains(w.Body.String(), `id="bank-accounts"`) || !strings.Contains(w.Body.String(), "synthetic-router") ||
-			!strings.Contains(w.Body.String(), i18n.T(lang, "settings.importAIHint")) {
+			!strings.Contains(w.Body.String(), i18n.T(lang, "settings.importAIHint")) ||
+			!strings.Contains(w.Body.String(), "synthetic-embedding") || !strings.Contains(w.Body.String(), i18n.T(lang, "settings.aiReason.notchat")) {
 			t.Fatalf("settings missing %s model/bank configuration", lang)
 		}
 	}
