@@ -35,6 +35,9 @@ templ importAISettings(vm ImportAISettingsVM) {
 					if vm.Error != "" {
 						<p class="alert-error mb-3" role="alert">{ vm.Error }</p>
 					}
+					for _, warning := range vm.Warnings {
+						<p class="alert-info mb-3" role="status" data-discovery-warning>{ warning }</p>
+					}
 					<form class="max-w-xl" hx-post="/settings/import-ai" hx-trigger="change" hx-swap="none" hx-sync="this:queue last" data-settings-save>
 						<p class="alert-error mb-3" role="alert" data-settings-error data-fallback={ T(ctx, "settings.saveError") } hidden?={ vm.Deployment == "" || vm.SelectedAvailable() }>{ T(ctx, "settings.aiUnavailable") } { vm.Deployment }</p>
 						<label class="block">
@@ -45,7 +48,7 @@ templ importAISettings(vm ImportAISettingsVM) {
 									<option value={ vm.Deployment } selected disabled>{ vm.Deployment }</option>
 								}
 								for _, d := range vm.Deployments {
-									<option value={ d } selected?={ d == vm.Deployment }>{ d }</option>
+									<option value={ d.Key() } selected?={ d.Key() == vm.Deployment }>{ d.Label() }</option>
 								}
 							</select>
 						</label>
@@ -55,7 +58,7 @@ templ importAISettings(vm ImportAISettingsVM) {
 							<p class="font-medium">{ T(ctx, "settings.aiUnsupported") }</p>
 							<ul class="mt-1 list-disc pl-5">
 								for _, u := range vm.Unsupported {
-									<li><span class="font-mono">{ u.Name }</span> ({ u.Model }): { deploymentReason(ctx, u.Reason) }</li>
+									<li><span class="font-mono">{ u.Name }</span> · { u.Account } ({ u.Model }): { deploymentReason(ctx, u.Reason) }</li>
 								}
 							</ul>
 						</div>

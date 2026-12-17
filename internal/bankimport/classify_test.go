@@ -56,8 +56,9 @@ func TestClassificationIsConstrainedToExistingCategories(t *testing.T) {
 func TestClassificationUsesTheExistingAzureChatTransport(t *testing.T) {
 	calls := 0
 	client := &Azure{
-		credential: fixedCredential{}, gate: make(chan struct{}, 1), endpoint: "https://synthetic.openai.azure.com/openai/v1",
-		deployments: []string{"router"}, refreshed: time.Now(),
+		credential: fixedCredential{}, gate: make(chan struct{}, 1), refreshed: time.Now(),
+		accounts: []account{{Name: "synthetic", Endpoint: "https://synthetic.openai.azure.com/openai/v1"}},
+		choices:  []Choice{{Account: "synthetic", Name: "router"}},
 		http: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 			calls++
 			if r.URL.String() != "https://synthetic.openai.azure.com/openai/v1/chat/completions" || r.Method != http.MethodPost {

@@ -127,8 +127,15 @@ API under `/api/v1/`, and leaving it unset keeps every API route answering
 Optional PDF import uses `AZURE_RESOURCE_ID`, `AZURE_TENANT_ID`,
 `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`. All unset disables AI; partial
 configuration fails startup. `internal/bankimport` extracts PDF text locally,
-discovers chat deployments via ARM and authenticates using an explicit
-client-secret identity. It never uses ambient developer credentials.
+discovers chat deployments via ARM across the whole resource group of
+`AZURE_RESOURCE_ID` (OpenAI/AIServices accounts only; the variable stays the
+anchor, no further variable exists) and authenticates using an explicit
+client-secret identity. A deployment is identified by account plus name; the
+saved selection is `account/name` (a bare legacy name resolves to the anchor
+account or a unique name), and inference goes to the endpoint of the account
+holding the deployment, never to the anchor by default. Missing Reader on the
+group or a failing account degrades to warnings, never to a total failure.
+It never uses ambient developer credentials.
 The deployment is selected in Settings and saved globally in `app_state`, not
 per household or per upload. Import requests use that saved selection, ignoring
 any submitted deployment. Account administration also belongs in Settings;

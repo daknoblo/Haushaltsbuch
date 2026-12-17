@@ -26,7 +26,13 @@ func (unavailableBankImporter) Environment() []bankimport.EnvironmentVariable {
 
 func (unavailableBankImporter) Unsupported() []bankimport.UnsupportedDeployment { return nil }
 
-func (unavailableBankImporter) Deployments(context.Context) ([]string, error) {
+func (unavailableBankImporter) Warnings() []bankimport.Warning { return nil }
+
+func (unavailableBankImporter) Select(string) (bankimport.Choice, bool) {
+	return bankimport.Choice{}, false
+}
+
+func (unavailableBankImporter) Deployments(context.Context) ([]bankimport.Choice, error) {
 	return nil, bankimport.ErrUpstream
 }
 func (unavailableBankImporter) Extract(context.Context, string, string) ([]store.BankTransaction, error) {
@@ -70,8 +76,8 @@ func TestImportModelSettingsAreGlobalAndValidated(t *testing.T) {
 	if err := srv.store.SetActiveHousehold(ctx, other.ID); err != nil {
 		t.Fatal(err)
 	}
-	if model, _ := srv.store.AIDeployment(ctx); model != "synthetic-router" {
-		t.Fatal("household switch changed model")
+	if model, _ := srv.store.AIDeployment(ctx); model != "synthetic-account/synthetic-router" {
+		t.Fatalf("household switch changed model: %q", model)
 	}
 	before := mock.discoveryCalls
 	if w := get(t, handler, "/imports"); w.Code != http.StatusOK ||
@@ -84,7 +90,7 @@ func TestImportModelSettingsAreGlobalAndValidated(t *testing.T) {
 	if w := post(t, handler, "/settings/import-ai", url.Values{"deployment": {"unknown-model"}}); w.Code != http.StatusBadRequest {
 		t.Fatalf("unlisted model accepted: %d", w.Code)
 	}
-	if model, _ := srv.store.AIDeployment(ctx); model != "synthetic-router" {
+	if model, _ := srv.store.AIDeployment(ctx); model != "synthetic-account/synthetic-router" {
 		t.Fatal("invalid selection changed model")
 	}
 	if err := srv.store.SetAIDeployment(ctx, "removed-model"); err != nil {
@@ -118,6 +124,57 @@ func TestImportModelSettingsAreGlobalAndValidated(t *testing.T) {
 	}
 	if model, _ := srv.store.AIDeployment(ctx); model != "" {
 		t.Fatal("clearing not global")
+	}
+}
+
+type groupBankImporter struct{ testBankImporter }
+
+func (*groupBankImporter) Deployments(context.Context) ([]bankimport.Choice, error) {
+	return []bankimport.Choice{{Account: "alpha", Name: "router"}, {Account: "beta", Name: "router"}}, nil
+}
+
+func (*groupBankImporter) Warnings() []bankimport.Warning {
+	return []bankimport.Warning{{Code: bankimport.WarningGroupDenied}, {Code: bankimport.WarningAccount, Account: "gamma"}}
+}
+
+func (*groupBankImporter) Select(selection string) (bankimport.Choice, bool) {
+	if choice := bankimport.ParseChoice(selection); choice.Name == "router" && (choice.Account == "alpha" || choice.Account == "beta") {
+		return choice, true
+	}
+	if selection == "router" {
+		return bankimport.Choice{Account: "alpha", Name: "router"}, true
+	}
+	return bankimport.Choice{}, false
+}
+
+func TestImportModelSettingsShowAccountsWarningsAndPinLegacySelection(t *testing.T) {
+	srv, handler, _ := newTestServer(t)
+	srv.SetBankImporter(&groupBankImporter{})
+	ctx := t.Context()
+	if err := srv.store.SetAIDeployment(ctx, "router"); err != nil {
+		t.Fatal(err)
+	}
+	body := get(t, handler, "/settings").Body.String()
+	for _, want := range []string{
+		`<option value="alpha/router" selected>router · alpha</option>`,
+		`<option value="beta/router">router · beta</option>`,
+		"Reader", "gamma", "synthetic-embedding</span> · synthetic-account",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("settings missing %q", want)
+		}
+	}
+	if model, _ := srv.store.AIDeployment(ctx); model != "alpha/router" {
+		t.Fatalf("legacy selection not pinned to its account: %q", model)
+	}
+	if w := post(t, handler, "/settings/import-ai", url.Values{"deployment": {"beta/router"}}); w.Code != http.StatusNoContent {
+		t.Fatalf("save: %d", w.Code)
+	}
+	if model, _ := srv.store.AIDeployment(ctx); model != "beta/router" {
+		t.Fatalf("model = %q", model)
+	}
+	if w := post(t, handler, "/settings/import-ai", url.Values{"deployment": {"gamma/router"}}); w.Code != http.StatusBadRequest {
+		t.Fatalf("foreign account accepted: %d", w.Code)
 	}
 }
 

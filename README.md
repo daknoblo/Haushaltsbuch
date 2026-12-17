@@ -581,17 +581,35 @@ variables:
 | `HB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `HB_API_TOKEN` | *(unset)* | Bearer token for the HTTP API. Unset keeps the API off |
 | `TZ` | `Europe/Berlin` | IANA time zone |
-| `AZURE_RESOURCE_ID` | *(unset)* | Full ARM ID of the Cognitive Services / Azure OpenAI account |
+| `AZURE_RESOURCE_ID` | *(unset)* | Full ARM ID of a Cognitive Services / Azure OpenAI account; anchors the subscription and resource group searched for deployments |
 | `AZURE_TENANT_ID` | *(unset)* | Entra tenant UUID |
 | `AZURE_CLIENT_ID` | *(unset)* | Application/client UUID |
 | `AZURE_CLIENT_SECRET` | *(unset)* | Application credential, supplied at deployment time |
 
 Leave all four Azure variables unset to disable AI. Partial/invalid identity
 configuration fails startup; credentials are not copied from another project
-or stored in backups. Assign the application **Reader** on the configured
-resource for discovery and **Cognitive Services OpenAI User** for inference
-(or equivalent least-privilege custom roles). The identity must belong to the
-intended tenant and have access to the chosen deployment.
+or stored in backups. Assign the application **Reader** on the resource group
+of `AZURE_RESOURCE_ID` (to list its accounts) and **Cognitive Services OpenAI
+User** on every account used for inference (or equivalent least-privilege custom
+roles). The identity must belong to the intended tenant.
+
+Deployments are found across the whole resource group, so a deployment added later
+in another resource or region needs no reconfiguration. `AZURE_RESOURCE_ID`
+stays the anchor: besides that account, all `OpenAI` and `AIServices` accounts
+of the same subscription and resource group are read (other kinds, such as
+document readers, are ignored; up to four accounts in parallel, transient
+errors are retried). Each account's own endpoint is taken from its ARM
+metadata, and an inference request goes to the endpoint of the account that
+holds the selected deployment; the bearer token is only ever sent to verified
+Azure hosts. Without Reader on the group, or when one account cannot be read,
+Settings shows a warning and keeps the anchor account and the last known data
+usable instead of failing as a whole.
+
+A deployment is identified by account **and** name, since two accounts may use
+the same name. Settings shows the account next to the name (for example
+`gpt-6.3-astra · ddf6-foundry-pl`) and stores both. A selection saved by an
+earlier version, without an account, is assigned to the anchor account (or to
+the only account with that name) the first time Settings loads.
 
 Only deployments of a known OpenAI chat model are offered (an explicit profile
 table in `internal/bankimport/models.go`, including GPT-5.5, GPT-5.6 Sol/Terra/Luna

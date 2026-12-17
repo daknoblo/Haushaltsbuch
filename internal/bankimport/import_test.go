@@ -147,13 +147,13 @@ func TestAzureDiscoveryExtractionAndHostPinning(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("extract: %+v %v", rows, err)
 	}
-	if calls != 3 {
+	if calls != 4 {
 		t.Fatalf("unexpected requests: %d", calls)
 	}
 	if _, err := c.Extract(t.Context(), "foreign", "test"); !errors.Is(err, ErrDeployment) {
 		t.Fatalf("unlisted model: %v", err)
 	}
-	if u := c.Unsupported(); len(u) != 1 || u[0].Name != "embed" || u[0].Reason != ReasonNotChat {
+	if u := c.Unsupported(); len(u) != 1 || u[0].Name != "embed" || u[0].Account != "synthetic" || u[0].Reason != ReasonNotChat {
 		t.Fatalf("unsupported deployments: %+v", u)
 	}
 	if _, err := c.Extract(t.Context(), "embed", "test"); !errors.Is(err, ErrDeployment) {
@@ -168,7 +168,7 @@ func TestAzureDiscoveryExtractionAndHostPinning(t *testing.T) {
 	if _, err := c.Deployments(t.Context()); !errors.Is(err, ErrUpstream) {
 		t.Fatalf("foreign pagination: %v", err)
 	}
-	if c.endpoint != "" {
+	if len(c.accounts) != 0 || len(c.choices) != 0 {
 		t.Fatal("failed discovery retained old endpoint")
 	}
 	for _, endpoint := range []string{
