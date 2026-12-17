@@ -79,6 +79,7 @@ type Azure struct {
 	mu          sync.RWMutex
 	endpoint    string
 	deployments []string
+	unsupported []UnsupportedDeployment
 	refreshed   time.Time
 }
 
@@ -198,7 +199,7 @@ func verifiedEndpoint(raw, account, custom string) string {
 	return ""
 }
 
-// Deployments discovers chat deployments without accepting caller-supplied hosts.
+// Deployments discovers deployments with a known chat model profile without accepting caller-supplied hosts.
 func (c *Azure) Deployments(ctx context.Context) ([]string, error) {
 	select {
 	case c.gate <- struct{}{}:
@@ -217,7 +218,7 @@ func (c *Azure) Deployments(ctx context.Context) ([]string, error) {
 	defer cancel()
 	// Failed refreshes invalidate trust rather than retaining stale endpoints.
 	c.mu.Lock()
-	c.endpoint, c.deployments, c.refreshed = "", nil, time.Time{}
+	c.endpoint, c.deployments, c.unsupported, c.refreshed = "", nil, nil, time.Time{}
 	c.mu.Unlock()
 	const arm = "https://management.azure.com"
 	const scope = arm + "/.default"
@@ -250,6 +251,7 @@ func (c *Azure) Deployments(ctx context.Context) ([]string, error) {
 	}
 	next := arm + c.identity.ResourceID + "/deployments" + api
 	var names []string
+	var unsupported []UnsupportedDeployment
 	seen := make(map[string]bool)
 	for page := 0; next != ""; page++ {
 		u, err := url.Parse(next)
@@ -269,8 +271,9 @@ func (c *Azure) Deployments(ctx context.Context) ([]string, error) {
 				Properties struct {
 					State string `json:"provisioningState"`
 					Model struct {
-						Name   string `json:"name"`
-						Format string `json:"format"`
+						Name    string `json:"name"`
+						Version string `json:"version"`
+						Format  string `json:"format"`
 					} `json:"model"`
 					Capabilities map[string]string `json:"capabilities"`
 				} `json:"properties"`
@@ -291,41 +294,32 @@ func (c *Azure) Deployments(ctx context.Context) ([]string, error) {
 			if len(seen) > 1000 {
 				return nil, ErrUpstream
 			}
-			model := strings.ToLower(d.Properties.Model.Name)
-			chat := strings.EqualFold(d.Properties.Capabilities["chatCompletion"], "true") ||
-				strings.HasPrefix(model, "gpt-") || model == "model-router"
-			for key, value := range d.Properties.Capabilities {
-				key = strings.ToLower(strings.NewReplacer("-", "", "_", "", " ", "").Replace(key))
-				switch key {
-				case "chatcompletion", "chatcompletions":
-					if !strings.EqualFold(value, "true") {
-						chat = false
-					}
-				case "batchonly", "responsesonly":
-					if !strings.EqualFold(value, "false") {
-						chat = false
-					}
-				}
+			deployment := Deployment{
+				Name: d.Name, Model: d.Properties.Model.Name, Version: d.Properties.Model.Version,
+				Format: d.Properties.Model.Format, State: d.Properties.State, SKU: d.SKU.Name,
+				Capabilities: d.Properties.Capabilities,
 			}
-			if strings.Contains(strings.ToLower(d.SKU.Name), "batch") {
-				chat = false
-			}
-			for _, excluded := range []string{"image", "audio", "realtime", "codex", "instruct", "-pro"} {
-				if strings.Contains(model, excluded) {
-					chat = false
-				}
-			}
-			if chat && strings.EqualFold(d.Properties.Model.Format, "OpenAI") && strings.EqualFold(d.Properties.State, "Succeeded") {
+			if reason := deployment.Unsupported(); reason != "" {
+				unsupported = append(unsupported, UnsupportedDeployment{Name: d.Name, Model: deployment.Model, Reason: reason})
+			} else {
 				names = append(names, d.Name)
 			}
 		}
 		next = response.Next
 	}
 	slices.Sort(names)
+	slices.SortFunc(unsupported, func(a, b UnsupportedDeployment) int { return strings.Compare(a.Name, b.Name) })
 	c.mu.Lock()
-	c.endpoint, c.deployments, c.refreshed = endpoint, names, time.Now()
+	c.endpoint, c.deployments, c.unsupported, c.refreshed = endpoint, names, unsupported, time.Now()
 	c.mu.Unlock()
 	return slices.Clone(names), nil
+}
+
+// Unsupported lists the deployments of the last discovery that were not offered.
+func (c *Azure) Unsupported() []UnsupportedDeployment {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return slices.Clone(c.unsupported)
 }
 
 // Extract returns validated suggestions, rejecting truncated model responses.

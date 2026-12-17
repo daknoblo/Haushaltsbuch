@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ type ImportAISettingsVM struct {
 	Enabled     bool
 	Deployment  string
 	Deployments []string
+	Unsupported []bankimport.UnsupportedDeployment
 	Error       string
 }
 
@@ -34,7 +36,10 @@ func (s *Server) importAISettings(r *http.Request) (ImportAISettingsVM, error) {
 		if err != nil {
 			s.logger.Warn("bank import deployment discovery failed")
 			vm.Error = T(r.Context(), "import.aiError")
-		} else if len(vm.Deployments) == 0 {
+		} else {
+			vm.Unsupported = s.bankAI.Unsupported()
+		}
+		if err == nil && len(vm.Deployments) == 0 {
 			vm.Error = T(r.Context(), "settings.aiNoDeployments")
 		}
 	}
@@ -57,6 +62,11 @@ func (s *Server) handleImportAISettings(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if !slices.Contains(names, deployment) {
+			for _, u := range s.bankAI.Unsupported() {
+				if u.Name == deployment {
+					s.logger.Warn("bank import deployment rejected", "deployment", u.Name, "model", u.Model, "reason", string(u.Reason))
+				}
+			}
 			s.bankError(w, r, bankimport.ErrDeployment)
 			return
 		}
@@ -119,4 +129,22 @@ func (s *Server) handleBankAccountDefault(w http.ResponseWriter, r *http.Request
 // Keep the bank-account panel in sync without replacing an in-flight member input.
 func memberSettingsChanged(w http.ResponseWriter) {
 	w.Header().Set("HX-Trigger", "hb:changed, hb:members-changed")
+}
+
+func deploymentReason(ctx context.Context, r bankimport.Reason) string {
+	switch r {
+	case bankimport.ReasonState:
+		return T(ctx, "settings.aiReason.state")
+	case bankimport.ReasonFormat:
+		return T(ctx, "settings.aiReason.format")
+	case bankimport.ReasonBatch:
+		return T(ctx, "settings.aiReason.batch")
+	case bankimport.ReasonResponses:
+		return T(ctx, "settings.aiReason.responses")
+	case bankimport.ReasonNotChat:
+		return T(ctx, "settings.aiReason.notchat")
+	case bankimport.ReasonChatOff:
+		return T(ctx, "settings.aiReason.chatoff")
+	}
+	return T(ctx, "settings.aiReason.unknown")
 }

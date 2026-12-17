@@ -593,6 +593,13 @@ resource for discovery and **Cognitive Services OpenAI User** for inference
 (or equivalent least-privilege custom roles). The identity must belong to the
 intended tenant and have access to the chosen deployment.
 
+Only deployments of a known OpenAI chat model are offered (an explicit profile
+table in `internal/bankimport/models.go`, including GPT-5.5, GPT-5.6 Sol/Terra/Luna
+and GPT-6/6.2/6.3 Astra; dated model names resolve to their profile). Unknown
+models, embedding, image, audio, Pro, Codex and batch deployments are listed in
+Settings with the reason they cannot be selected. Chat requests send
+`max_completion_tokens` and no temperature.
+
 The selected model name is stored in the application database, independently
 of the active household. Changing households or restarting the application
 keeps that selection. Azure credentials remain environment-only, not in the
